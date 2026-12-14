@@ -1,3 +1,11 @@
+## 0.10.0
+
+- **Breaking:** needs `url_set_for_ndk` 0.3.0, which this package re-exports.
+  Its `UrlListKind` gains `blossomInbox`: an exhaustive `switch` over it needs
+  the new case.
+- `ensure` refuses a set naming Blossom inbox servers (kind 11708), as it
+  already refused Blossom servers: they are not relays.
+
 ## 0.9.1
 
 - A set resolving to no relay, like an account without the list it reads, now

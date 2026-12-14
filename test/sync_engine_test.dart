@@ -1129,15 +1129,15 @@ void main() {
     });
 
     test('refuses Blossom servers', () {
-      expect(
-        () => engine.ensure(
-          SyncRequest(
-            filters: [notes()],
-            relays: UrlSet.blossom(author.publicKey),
-          ),
-        ),
-        throwsArgumentError,
-      );
+      for (final servers in [
+        UrlSet.blossom(author.publicKey),
+        UrlSet.blossomInbox(author.publicKey),
+      ]) {
+        expect(
+          () => engine.ensure(SyncRequest(filters: [notes()], relays: servers)),
+          throwsArgumentError,
+        );
+      }
     });
 
     test('a union in another order shares the handle', () {

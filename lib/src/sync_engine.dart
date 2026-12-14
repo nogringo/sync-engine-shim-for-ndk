@@ -19,6 +19,8 @@ import 'package:sync_engine_shim_for_ndk/src/store/sync_store.dart';
 import 'package:sync_engine_shim_for_ndk/src/task_runner.dart';
 import 'package:url_set_for_ndk/url_set_for_ndk.dart';
 
+const _blossomKinds = {UrlListKind.blossom, UrlListKind.blossomInbox};
+
 /// Downward sync only: the engine fills the NDK cache, it never broadcasts.
 /// Callers read events from the NDK cache, not from this API.
 ///
@@ -159,7 +161,7 @@ class SyncEngine {
   /// within [maxStaleness] rather than the moment it is signed. [refresh] is
   /// there for when that wait is too long.
   SyncHandle ensure(SyncRequest request) {
-    if (request.relays.kinds.contains(UrlListKind.blossom)) {
+    if (request.relays.kinds.any(_blossomKinds.contains)) {
       throw ArgumentError.value(
         request.relays,
         'relays',
