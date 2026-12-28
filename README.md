@@ -30,7 +30,10 @@ Future<void> main() async {
   final handle = engine.ensure(
     SyncRequest(
       filters: [Filter(kinds: [1], authors: [myPubkey])],
-      relays: const UrlSet.explicit(['wss://relay.damus.io', 'wss://nos.lol']),
+      relays: const UrlSet.explicit([
+        'wss://relay.damus.io',
+        'wss://relay.primal.net',
+      ]),
     ),
   );
 
