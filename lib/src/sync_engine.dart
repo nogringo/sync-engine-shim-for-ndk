@@ -20,7 +20,6 @@ import 'package:sync_engine_shim_for_ndk/src/task_runner.dart';
 import 'package:url_set_for_ndk/url_set_for_ndk.dart';
 
 const _blossomKinds = {UrlListKind.blossom, UrlListKind.blossomInbox};
-const _kPrivateRelays = 10013;
 
 /// Downward sync only: the engine fills the NDK cache, it never broadcasts.
 /// Callers read events from the NDK cache, not from this API.
@@ -757,42 +756,23 @@ class SyncEngine {
 
   /// The relays a pass walks, from the lists as they stand now.
   Future<Set<String>> _relayKeysOf(_Registration registration) async {
-    var undecrypted = false;
-    final resolution = await resolveUrlSet(registration.request.relays, (
-      pubkey,
-      kind,
-      outboxRelays,
-    ) async {
-      final lookup = await _sharedLookup(pubkey, kind, outboxRelays);
-      if (lookup is UrlListUnavailable &&
-          kind == UrlListKind.private &&
-          await _holdsPrivateList(pubkey)) {
-        undecrypted = true;
-      }
-      return lookup;
-    });
+    final resolution = await resolveUrlSet(
+      registration.request.relays,
+      _sharedLookup,
+    );
 
     switch (resolution) {
       case UrlsResolved(:final urls):
         registration.lookupFailures = 0;
         return _keysOf(urls);
-      case UrlsUnavailable(:final reason):
+      case UrlsUnavailable(:final reason, :final causes):
         // Backing off would prompt the user again right after they refused.
-        registration.lookupFailures = undecrypted
+        registration.lookupFailures =
+            causes.contains(UrlListUnavailableCause.undecrypted)
             ? 0
             : registration.lookupFailures + 1;
         throw SyncRelaysUnavailable(reason);
     }
-  }
-
-  /// Whether the private list of [pubkey] was fetched, so that failing to read
-  /// it is down to its signer rather than to the relays.
-  Future<bool> _holdsPrivateList(String pubkey) async {
-    final lists = await ndk.config.cache.loadEvents(
-      pubKeys: [pubkey],
-      kinds: [_kPrivateRelays],
-    );
-    return lists.isNotEmpty;
   }
 
   /// The relays a local question is about. A list never fetched names none:

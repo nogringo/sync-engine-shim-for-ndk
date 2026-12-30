@@ -5,6 +5,7 @@
   `maxStaleness`. An app started offline no longer stays empty for minutes once
   the connection is back. A private list its signer did not decrypt still waits
   `maxStaleness`, so a refusal is not followed by another prompt.
+- Needs `url_set_for_ndk` 0.3.2, which tells those two cases apart.
 
 ## 0.10.0
 
