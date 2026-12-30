@@ -20,6 +20,7 @@ import 'package:sync_engine_shim_for_ndk/src/task_runner.dart';
 import 'package:url_set_for_ndk/url_set_for_ndk.dart';
 
 const _blossomKinds = {UrlListKind.blossom, UrlListKind.blossomInbox};
+const _kPrivateRelays = 10013;
 
 /// Downward sync only: the engine fills the NDK cache, it never broadcasts.
 /// Callers read events from the NDK cache, not from this API.
@@ -82,6 +83,9 @@ class SyncEngine {
   /// doubles on every consecutive failure, up to [maxBackoff], and resets as
   /// soon as that relay answers. Backoff is per relay: a dead relay slows down
   /// on its own without holding back the others.
+  ///
+  /// A request whose relay lists no relay answered for backs off the same way,
+  /// until they come through.
   final Duration initialBackoff;
 
   final Duration maxBackoff;
@@ -411,7 +415,13 @@ class SyncEngine {
     if (!open && !registration.planned) return;
 
     final asked = request.maxStaleness ?? maxStaleness;
-    final period = asked < minRevisitPeriod ? minRevisitPeriod : asked;
+    var period = asked < minRevisitPeriod ? minRevisitPeriod : asked;
+
+    // No relay was queued, so no relay backoff will wake this request.
+    if (registration.lookupFailures > 0) {
+      final backoff = _backoffFor(registration.lookupFailures);
+      if (backoff < period) period = backoff;
+    }
 
     registration.tick = Timer(period, () {
       registration.tick = null;
@@ -445,13 +455,14 @@ class SyncEngine {
       // Nothing was read, so everything is still to do: keep ticking, the
       // account may show up between two passes.
       registration.planned = true;
+      registration.lookupFailures = 0;
       _emit(registration, phase: SyncRequestPhase.failed);
       return;
     }
 
     final Set<String> relayKeys;
     try {
-      relayKeys = await _relayKeysOf(registration.request);
+      relayKeys = await _relayKeysOf(registration);
     } on SyncRelaysUnavailable catch (error) {
       registration.lastError = error;
       registration.planned = true;
@@ -745,11 +756,44 @@ class SyncEngine {
       '${filter.until ?? ''}';
 
   /// The relays a pass walks, from the lists as they stand now.
-  Future<Set<String>> _relayKeysOf(SyncRequest request) async =>
-      switch (await resolveUrlSet(request.relays, _sharedLookup)) {
-        UrlsResolved(:final urls) => _keysOf(urls),
-        UrlsUnavailable(:final reason) => throw SyncRelaysUnavailable(reason),
-      };
+  Future<Set<String>> _relayKeysOf(_Registration registration) async {
+    var undecrypted = false;
+    final resolution = await resolveUrlSet(registration.request.relays, (
+      pubkey,
+      kind,
+      outboxRelays,
+    ) async {
+      final lookup = await _sharedLookup(pubkey, kind, outboxRelays);
+      if (lookup is UrlListUnavailable &&
+          kind == UrlListKind.private &&
+          await _holdsPrivateList(pubkey)) {
+        undecrypted = true;
+      }
+      return lookup;
+    });
+
+    switch (resolution) {
+      case UrlsResolved(:final urls):
+        registration.lookupFailures = 0;
+        return _keysOf(urls);
+      case UrlsUnavailable(:final reason):
+        // Backing off would prompt the user again right after they refused.
+        registration.lookupFailures = undecrypted
+            ? 0
+            : registration.lookupFailures + 1;
+        throw SyncRelaysUnavailable(reason);
+    }
+  }
+
+  /// Whether the private list of [pubkey] was fetched, so that failing to read
+  /// it is down to its signer rather than to the relays.
+  Future<bool> _holdsPrivateList(String pubkey) async {
+    final lists = await ndk.config.cache.loadEvents(
+      pubKeys: [pubkey],
+      kinds: [_kPrivateRelays],
+    );
+    return lists.isNotEmpty;
+  }
 
   /// The relays a local question is about. A list never fetched names none:
   /// nothing can have been synced from it.
@@ -810,6 +854,9 @@ class _Registration {
   /// Whether the last pass had anything to fetch. Read once it lands, to tell
   /// a request that still has work to do from one that is over.
   var planned = false;
+
+  /// Consecutive passes whose relay lists no relay answered for.
+  var lookupFailures = 0;
 
   /// Armed between two automatic passes, never while one runs.
   Timer? tick;

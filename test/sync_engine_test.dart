@@ -16,6 +16,22 @@ final signer = Bip340EventSigner(
   publicKey: author.publicKey,
 );
 
+class _RefusingSigner extends Bip340EventSigner {
+  _RefusingSigner()
+    : super(privateKey: author.privateKey, publicKey: author.publicKey);
+
+  var asked = 0;
+
+  @override
+  Future<String?> decryptNip44({
+    required String ciphertext,
+    required String senderPubKey,
+  }) async {
+    asked++;
+    throw Exception('refused by the user');
+  }
+}
+
 Filter notes() => Filter(kinds: [1], authors: [author.publicKey]);
 
 void main() {
@@ -1064,6 +1080,100 @@ void main() {
           .watchStatus(handle)
           .firstWhere((status) => status.phase == SyncRequestPhase.synced);
       expect(await cache.loadEvents(kinds: [1]), hasLength(1));
+    });
+
+    test('a list no relay answered for is retried after the backoff', () async {
+      await publishList(Nip65.kKind, [
+        ['r', relay.url, 'write'],
+      ]);
+      await publish(relay, 'hello');
+      relay.closeRequestsMessage = 'error: offline';
+      engine.start();
+
+      final handle = engine.ensure(
+        SyncRequest(
+          filters: [notes()],
+          relays: UrlSet.outbox(author.publicKey),
+        ),
+      );
+      final failed = await settled(handle);
+      expect(failed.phase, SyncRequestPhase.failed);
+      expect(failed.lastError, isA<SyncRelaysUnavailable>());
+
+      relay.closeRequestsMessage = null;
+      await engine
+          .watchStatus(handle)
+          .firstWhere((status) => status.phase == SyncRequestPhase.synced)
+          .timeout(const Duration(seconds: 5));
+      expect(await cache.loadEvents(kinds: [1]), hasLength(1));
+
+      final later = <SyncRequestStatus>[];
+      final watching = engine.watchStatus(handle).skip(1).listen(later.add);
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await watching.cancel();
+      expect(
+        later,
+        isEmpty,
+        reason: 'the list came through, so maxStaleness sets the pace again',
+      );
+    });
+
+    test('a list that stays out of reach is retried less and less', () async {
+      relay.closeRequestsMessage = 'error: offline';
+      engine.start();
+
+      final handle = engine.ensure(
+        SyncRequest(
+          filters: [notes()],
+          relays: UrlSet.outbox(author.publicKey),
+        ),
+      );
+      await settled(handle);
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+
+      expect(
+        relay.receivedRequests(kind: Nip65.kKind),
+        inInclusiveRange(2, 3),
+        reason: 'retried 200 then 400 ms later, the next one is 800 ms away',
+      );
+    });
+
+    test('a list its signer refuses to decrypt waits maxStaleness', () async {
+      final refusing = _RefusingSigner();
+      final content = await signer.encryptNip44(
+        plaintext: jsonEncode([
+          ['relay', relay.url],
+        ]),
+        recipientPubKey: author.publicKey,
+      );
+      await cache.saveEvent(
+        await signer.sign(
+          Nip01Event(
+            pubKey: author.publicKey,
+            kind: 10013,
+            tags: const [],
+            content: content!,
+          ),
+        ),
+      );
+      ndk.accounts.loginExternalSigner(signer: refusing);
+      engine.start();
+
+      final handle = engine.ensure(
+        SyncRequest(
+          filters: [notes()],
+          relays: UrlSet.private(author.publicKey),
+        ),
+      );
+      final failed = await settled(handle);
+      expect(failed.lastError, isA<SyncRelaysUnavailable>());
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+
+      expect(
+        refusing.asked,
+        1,
+        reason: 'a backoff would prompt the user again right after a refusal',
+      );
     });
 
     test('an empty list syncs, and is followed once it names relays', () async {

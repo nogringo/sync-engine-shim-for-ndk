@@ -1,3 +1,11 @@
+## 0.10.1
+
+- A request whose relay lists no relay answered for is retried after
+  `initialBackoff`, doubling up to `maxBackoff`, instead of waiting
+  `maxStaleness`. An app started offline no longer stays empty for minutes once
+  the connection is back. A private list its signer did not decrypt still waits
+  `maxStaleness`, so a refusal is not followed by another prompt.
+
 ## 0.10.0
 
 - **Breaking:** needs `url_set_for_ndk` 0.3.0, which this package re-exports.

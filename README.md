@@ -237,8 +237,10 @@ engine asks again, and if nobody answers it keeps the list it knows. The dates
 live in the `SyncStore`, so a restart does not fetch the lists again either.
 
 A list never fetched, while no relay answers, fails the pass with
-`SyncRelaysUnavailable` as `lastError`. The request keeps ticking, and resumes
-once the list comes through.
+`SyncRelaysUnavailable` as `lastError`. The request is retried after the same
+backoff as a relay, and resumes once the list comes through. A private list its
+signer did not decrypt waits `maxStaleness` instead, so that a refusal is not
+followed by another prompt.
 
 A set resolving to no relay at all, like an account that never published the
 list, has nothing to read: the pass reports `synced`. The request keeps
